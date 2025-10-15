@@ -1,0 +1,1 @@
+export const appName = 'OneC_Ultimate_Next';

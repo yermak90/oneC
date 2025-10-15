@@ -1,0 +1,13 @@
+{
+  "context_ref": "spec/onec_spec.v1.json",
+  "global_context": "…из шага 00 GLOBAL_CONTEXT…",
+  "step": "03 — CATALOGS",
+  "scoped_payload": { "...ровно как в канвасе для шага 03..." },
+  "rules": [
+    "Не добавлять ничего сверх scoped_payload.",
+    "Совместимость с предыдущими миграциями обязательна.",
+    "Обновить OpenAPI и README.",
+    "Запустить unit/e2e для этого шага.",
+    "Если spec-check красный — остановиться и исправить."
+  ]
+}

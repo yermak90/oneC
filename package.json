@@ -1,0 +1,20 @@
+{
+  "name": "onec-ultimate-next",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Monorepo for OneC_Ultimate_Next (NestJS + React + Prisma)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run -w apps/api build && npm run -w apps/web build",
+    "dev:api": "npm run -w apps/api start:dev",
+    "dev:web": "npm run -w apps/web dev",
+    "lint": "echo \"No lint configured\"",
+    "test": "npm run -w apps/api test",
+    "docker:compose": "docker compose up --build",
+    "prisma:generate": "npm run -w apps/api prisma:generate",
+    "prisma:migrate": "npm run -w apps/api prisma:migrate"
+  }
+}

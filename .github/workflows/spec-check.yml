@@ -1,0 +1,17 @@
+name: spec-check
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm i -g pnpm
+      - run: pnpm i --frozen-lockfile
+      # при желании поднимай API и сгенерируй openapi.json
+      # - run: docker compose up -d
+      # - run: pnpm --filter api run gen:openapi
+      - run: node scripts/spec-validator.mjs

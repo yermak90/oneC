@@ -1,0 +1,746 @@
+{
+  "project": "OneC_Ultimate_Next",
+  "vision": "Современная модульная ERP/УТ/Бух/УПП-замена 1С с улучшенным UX, AI-помощниками для ввода первички, продуманной логикой и локализацией РК (ЭСФ, налоги, ККМ/OFD).",
+  "stack": {
+    "backend": "TypeScript + NestJS + Prisma + PostgreSQL 16",
+    "frontend": "React + Vite + shadcn/ui + TanStack Table/Form + React Hook Form + i18next",
+    "infra": "Docker Compose (api, web, postgres, redis, minio) + GitHub Actions CI/CD",
+    "runtime": { "queue": "BullMQ", "cache": "Redis", "files": "MinIO (S3-compatible)" },
+    "apis": ["REST OpenAPI3", "GraphQL (optional)", "Webhooks"],
+    "security": ["JWT", "RBAC", "Row-Level Security per tenant/company", "Audit Trails (before/after)"]
+  },
+  "non_functional": {
+    "multitenancy": "hard (tenants + companies)",
+    "locales": ["ru", "kk", "en"],
+    "timezones": true,
+    "sla": { "p95_ms": 200, "concurrency": 300 },
+    "observability": ["pino logs", "OpenTelemetry traces", "Prometheus metrics", "healthchecks"],
+    "backups": { "db_dump_daily": true, "s3_rotation_days": 14 },
+    "offline": { "pwa": true, "pos_offline_sync": true }
+  },
+  "security_model": {
+    "tenants": true,
+    "companies_per_tenant": true,
+    "users_roles_permissions": true,
+    "row_level_policies": ["company_id", "warehouse_id", "project_id"],
+    "field_level_permissions": true,
+    "audit": ["who", "when", "ip", "ua", "before_after", "source_channel"]
+  },
+  "ux": {
+    "design": {
+      "dark_mode": true,
+      "keyboard_shortcuts": true,
+      "inline_edit": true,
+      "mass_edit": true,
+      "smart_defaults": true,
+      "autosave": true,
+      "undo_redo": true,
+      "tabs_multi_doc": true
+    },
+    "grid_features": ["server_filters", "quick_search", "pivots", "saved_views", "export_csv_xlsx_pdf"],
+    "form_features": ["dependent_fields", "live_validations", "suggestions", "attach_scans", "preview_print"],
+    "ai_assist": [
+      "FormCopilot",
+      "DocParser_OCR",
+      "MailIngest",
+      "MsgIngest",
+      "ReconcileAI",
+      "DedupAI"
+    ]
+  },
+  "domain_language": {
+    "objects": [
+      "Catalog",
+      "Document",
+      "Register",
+      "PlanOfAccounts",
+      "Enum",
+      "Constant",
+      "Sequence",
+      "BusinessProcess",
+      "ScheduledJob",
+      "ExchangePlan",
+      "Report",
+      "Workflow",
+      "Plugin"
+    ],
+    "register_types": ["accumulation", "information", "accounting"],
+    "document_states": ["Draft", "OnApproval", "Posted", "Cancelled"],
+    "cost_methods": ["fifo", "average", "standard"],
+    "posting": { "double_entry_ledger": true, "repost_on_change": true, "periodic_closings": true, "lock_periods": true }
+  },
+  "constants": [
+    {"name": "DefaultCurrency", "type": "enum:Currency", "value": "KZT"},
+    {"name": "AllowNegativeStock", "type": "boolean", "value": false},
+    {"name": "CostCalculationMethod", "type": "enum", "enum": ["fifo","average","standard"], "value": "average"},
+    {"name": "VATEnabled", "type": "boolean", "value": true},
+    {"name": "POS_OfflineMode", "type": "boolean", "value": true},
+    {"name": "Inventory_BinManaged", "type": "boolean", "value": true}
+  ],
+  "enums": [
+    {"name": "CounterpartyType", "values": ["customer","supplier","both"]},
+    {"name": "Currency", "values": ["KZT","USD","EUR","RUB","CNY"]},
+    {"name": "TaxTypeKZ", "values": ["no_vat","vat_12","vat_8","vat_0"]},
+    {"name": "UOM", "values": ["pc","kg","m","l","box","pack"]},
+    {"name": "AssetType", "values": ["building","transport","equipment","intangible"]},
+    {"name": "PayrollScheme", "values": ["fixed","hourly","mixed","kpi_bonus"]},
+    {"name": "ProjectType", "values": ["internal","customer","capex","maintenance"]}
+  ],
+  "catalogs": [
+    {"name":"Companies","fields":[
+      {"name":"name","type":"string","required":true},
+      {"name":"bin","type":"string"},
+      {"name":"address","type":"string"},
+      {"name":"default_currency","type":"enum:Currency","default":"KZT"},
+      {"name":"vat_payer","type":"boolean","default":true},
+      {"name":"kkm_required","type":"boolean","default":false}
+    ],"indexes":["bin","name"]},
+    {"name":"Items","fields":[
+      {"name":"sku","type":"string","unique":true},
+      {"name":"name","type":"string","required":true},
+      {"name":"uom","type":"enum:UOM","required":true},
+      {"name":"vat","type":"enum:TaxTypeKZ","required":true},
+      {"name":"barcode","type":"string"},
+      {"name":"is_service","type":"boolean","default":false},
+      {"name":"min_stock","type":"number","default":0},
+      {"name":"is_active","type":"boolean","default":true}
+    ],"indexes":["name","barcode"]},
+    {"name":"Counterparties","fields":[
+      {"name":"name","type":"string","required":true},
+      {"name":"inn","type":"string"},
+      {"name":"kpp","type":"string"},
+      {"name":"type","type":"enum:CounterpartyType","required":true},
+      {"name":"email","type":"string"},
+      {"name":"phone","type":"string"},
+      {"name":"default_currency","type":"enum:Currency","default":"KZT"}
+    ],"indexes":["inn","name"]},
+    {"name":"Warehouses","fields":[
+      {"name":"name","type":"string","required":true},
+      {"name":"code","type":"string","unique":true},
+      {"name":"address","type":"string"},
+      {"name":"bin_managed","type":"boolean","default":true}
+    ]},
+    {"name":"Bins","fields":[
+      {"name":"warehouse_id","type":"ref:Warehouses","required":true},
+      {"name":"code","type":"string","required":true},
+      {"name":"zone","type":"string"}
+    ],"indexes":["warehouse_id","code"]},
+    {"name":"Employees","fields":[
+      {"name":"full_name","type":"string","required":true},
+      {"name":"email","type":"string"},
+      {"name":"position","type":"string"},
+      {"name":"salary_scheme","type":"enum:PayrollScheme","default":"fixed"}
+    ]},
+    {"name":"BOM","fields":[
+      {"name":"item_id","type":"ref:Items","required":true},
+      {"name":"revision","type":"string"},
+      {"name":"is_active","type":"boolean","default":true}
+    ]},
+    {"name":"WorkCenters","fields":[
+      {"name":"name","type":"string","required":true},
+      {"name":"capacity_per_hour","type":"number"}
+    ]},
+    {"name":"Assets","fields":[
+      {"name":"name","type":"string","required":true},
+      {"name":"type","type":"enum:AssetType","required":true},
+      {"name":"acq_date","type":"date"},
+      {"name":"acq_cost","type":"number"},
+      {"name":"life_months","type":"number"}
+    ]},
+    {"name":"Projects","fields":[
+      {"name":"name","type":"string","required":true},
+      {"name":"type","type":"enum:ProjectType","required":true},
+      {"name":"manager_id","type":"ref:Employees"}
+    ]},
+    {"name":"Banks","fields":[
+      {"name":"name","type":"string","required":true},
+      {"name":"bic","type":"string"},
+      {"name":"corr_account","type":"string"}
+    ]},
+    {"name":"BankAccounts","fields":[
+      {"name":"bank_id","type":"ref:Banks","required":true},
+      {"name":"account_no","type":"string","required":true},
+      {"name":"currency","type":"enum:Currency","required":true}
+    ]}
+  ],
+  "plan_of_accounts": {
+    "code_length": 4,
+    "accounts": [
+      {"code":"1010","name":"Товары","type":"asset"},
+      {"code":"1210","name":"Дебиторская задолженность","type":"asset"},
+      {"code":"3310","name":"Кредиторская задолженность","type":"liability"},
+      {"code":"1011","name":"Касса","type":"asset"},
+      {"code":"1030","name":"Расчетный счет","type":"asset"},
+      {"code":"2930","name":"НДС к уплате/возмещению","type":"liability"},
+      {"code":"6010","name":"Доход от реализации","type":"income"},
+      {"code":"7010","name":"Себестоимость продаж","type":"expense"},
+      {"code":"2410","name":"Основные средства","type":"asset"},
+      {"code":"2420","name":"Амортизация","type":"contra-asset"},
+      {"code":"8010","name":"Зарплата","type":"expense"},
+      {"code":"3110","name":"Налоги к уплате","type":"liability"}
+    ]
+  },
+  "registers": [
+    {"name":"StockBalances","type":"accumulation","periodicity":"by_document","dimensions":["item_id","warehouse_id","bin_id","company_id"],"resources":["qty","amount"]},
+    {"name":"ARAP","type":"accumulation","dimensions":["counterparty_id","currency","company_id"],"resources":["amount"]},
+    {"name":"PriceHistory","type":"information","dimensions":["item_id","currency"],"resources":["price","valid_from"]},
+    {"name":"Ledger","type":"accounting","dimensions":["account_debit","account_credit","company_id","currency","project_id"],"resources":["amount"]},
+    {"name":"VATBook","type":"information","dimensions":["document_id","company_id"],"resources":["vat_base","vat_amount","direction"]},
+    {"name":"PayrollAccruals","type":"information","dimensions":["employee_id","period"],"resources":["amount","taxes"]},
+    {"name":"FA_Depreciation","type":"information","dimensions":["asset_id","period"],"resources":["depr_amount","method"]}
+  ],
+  "sequences": [
+    {"name":"DocNumber_SalesOrder","pattern":"SO-{yyyy}-{nnnnn}"},
+    {"name":"DocNumber_SalesInvoice","pattern":"SI-{yyyy}-{nnnnn}"},
+    {"name":"DocNumber_PurchaseOrder","pattern":"PO-{yyyy}-{nnnnn}"},
+    {"name":"DocNumber_PurchaseInvoice","pattern":"PI-{yyyy}-{nnnnn}"},
+    {"name":"DocNumber_ProductionOrder","pattern":"MO-{yyyy}-{nnnn}"},
+    {"name":"DocNumber_Payroll","pattern":"PR-{yyyyMM}-{nnnn}"}
+  ],
+  "documents": [
+    {
+      "name": "SalesOrder",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"counterparty_id","type":"ref:Counterparties","required":true},
+        {"name":"warehouse_id","type":"ref:Warehouses","required":true},
+        {"name":"currency","type":"enum:Currency","default":"KZT"},
+        {"name":"number","type":"sequence:DocNumber_SalesOrder"}
+      ],
+      "lines": [
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"qty","type":"number","required":true},
+        {"name":"price","type":"number","required":true},
+        {"name":"vat","type":"enum:TaxTypeKZ","required":true},
+        {"name":"amount","type":"formula","expr":"qty*price"}
+      ],
+      "workflow": {"states":["Draft","Approved","Closed"],"transitions":[["Draft","Approved"],["Approved","Closed"]]},
+      "print_templates": ["sales_order.docx"]
+    },
+    {
+      "name": "SalesInvoice",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"counterparty_id","type":"ref:Counterparties","required":true},
+        {"name":"warehouse_id","type":"ref:Warehouses","required":true},
+        {"name":"currency","type":"enum:Currency","default":"KZT"},
+        {"name":"number","type":"sequence:DocNumber_SalesInvoice"},
+        {"name":"source_channel","type":"string"}
+      ],
+      "lines": [
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"bin_id","type":"ref:Bins"},
+        {"name":"qty","type":"number","required":true},
+        {"name":"price","type":"number","required":true},
+        {"name":"vat","type":"enum:TaxTypeKZ","required":true},
+        {"name":"amount","type":"formula","expr":"qty*price"}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"StockBalances","expr":{"item_id":"line.item_id","warehouse_id":"header.warehouse_id","bin_id":"line.bin_id","company_id":"header.company_id","qty":"-line.qty","amount":"-line.qty*cost(line.item_id,header.warehouse_id)"}},
+          {"register":"ARAP","expr":{"counterparty_id":"header.counterparty_id","currency":"header.currency","company_id":"header.company_id","amount":"sum(lines.amount) + sum(vat_amount(lines))"}}
+        ],
+        "ledger_moves": [
+          {"debit":"1210","credit":"6010","amount":"sum(lines.amount)","currency":"header.currency"},
+          {"debit":"7010","credit":"1010","amount":"sum(lines.qty*cost(line.item_id,header.warehouse_id))"},
+          {"debit":"1210","credit":"2930","amount":"sum(vat_amount(lines))","when":"VATEnabled"}
+        ]
+      },
+      "workflow": {"states":["Draft","OnApproval","Posted"],"transitions":[["Draft","OnApproval"],["OnApproval","Posted"]],"approvers":["role:Accountant","role:SalesHead"]},
+      "print_templates": ["invoice_a4.docx","waybill_torg12.docx"],
+      "ingest": {"ocr": true, "email_parse": true, "msg_parse": true}
+    },
+    {
+      "name": "DeliveryNote",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"warehouse_id","type":"ref:Warehouses","required":true}
+      ],
+      "lines": [
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"bin_id","type":"ref:Bins"},
+        {"name":"qty","type":"number","required":true}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"StockBalances","expr":{"item_id":"line.item_id","warehouse_id":"header.warehouse_id","bin_id":"line.bin_id","company_id":"header.company_id","qty":"-line.qty","amount":"-line.qty*cost(line.item_id,header.warehouse_id)"}}
+        ],
+        "ledger_moves": []
+      },
+      "print_templates": ["delivery_note.docx"]
+    },
+    {
+      "name": "PurchaseOrder",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"counterparty_id","type":"ref:Counterparties","required":true},
+        {"name":"warehouse_id","type":"ref:Warehouses","required":true},
+        {"name":"currency","type":"enum:Currency","default":"KZT"},
+        {"name":"number","type":"sequence:DocNumber_PurchaseOrder"}
+      ],
+      "lines": [
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"qty","type":"number","required":true},
+        {"name":"price","type":"number","required":true},
+        {"name":"vat","type":"enum:TaxTypeKZ","required":true}
+      ],
+      "print_templates": ["purchase_order.docx"]
+    },
+    {
+      "name": "GoodsReceipt",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"counterparty_id","type":"ref:Counterparties","required":true},
+        {"name":"warehouse_id","type":"ref:Warehouses","required":true}
+      ],
+      "lines": [
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"bin_id","type":"ref:Bins"},
+        {"name":"qty","type":"number","required":true},
+        {"name":"price","type":"number","required":true}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"StockBalances","expr":{"item_id":"line.item_id","warehouse_id":"header.warehouse_id","bin_id":"line.bin_id","company_id":"header.company_id","qty":"line.qty","amount":"line.qty*line.price"}}
+        ],
+        "ledger_moves": []
+      },
+      "print_templates": ["goods_receipt.docx"]
+    },
+    {
+      "name": "PurchaseInvoice",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"counterparty_id","type":"ref:Counterparties","required":true},
+        {"name":"warehouse_id","type":"ref:Warehouses","required":true},
+        {"name":"currency","type":"enum:Currency","default":"KZT"},
+        {"name":"number","type":"sequence:DocNumber_PurchaseInvoice"}
+      ],
+      "lines": [
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"bin_id","type":"ref:Bins"},
+        {"name":"qty","type":"number","required":true},
+        {"name":"price","type":"number","required":true},
+        {"name":"vat","type":"enum:TaxTypeKZ","required":true}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"StockBalances","expr":{"item_id":"line.item_id","warehouse_id":"header.warehouse_id","bin_id":"line.bin_id","company_id":"header.company_id","qty":"line.qty","amount":"line.qty*line.price"}}
+        ],
+        "ledger_moves": [
+          {"debit":"1010","credit":"3310","amount":"sum(lines.qty*line.price)"},
+          {"debit":"2930","credit":"3310","amount":"sum(vat_amount(lines))","when":"VATEnabled"}
+        ]
+      },
+      "print_templates": ["purchase_invoice.docx"],
+      "ingest": {"ocr": true, "email_parse": true}
+    },
+    {
+      "name": "PurchaseReturn",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"counterparty_id","type":"ref:Counterparties","required":true},
+        {"name":"warehouse_id","type":"ref:Warehouses","required":true}
+      ],
+      "lines": [
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"qty","type":"number","required":true}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"StockBalances","expr":{"item_id":"line.item_id","warehouse_id":"header.warehouse_id","company_id":"header.company_id","qty":"-line.qty","amount":"-line.qty*cost(line.item_id,header.warehouse_id)"}}
+        ],
+        "ledger_moves": []
+      },
+      "print_templates": ["purchase_return.docx"]
+    },
+    {
+      "name": "StockTransfer",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"from_wh","type":"ref:Warehouses","required":true},
+        {"name":"to_wh","type":"ref:Warehouses","required":true}
+      ],
+      "lines": [
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"from_bin","type":"ref:Bins"},
+        {"name":"to_bin","type":"ref:Bins"},
+        {"name":"qty","type":"number","required":true}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"StockBalances","expr":{"item_id":"line.item_id","warehouse_id":"header.from_wh","bin_id":"line.from_bin","company_id":"header.company_id","qty":"-line.qty","amount":"-line.qty*cost(line.item_id,header.from_wh)"}},
+          {"register":"StockBalances","expr":{"item_id":"line.item_id","warehouse_id":"header.to_wh","bin_id":"line.to_bin","company_id":"header.company_id","qty":"line.qty","amount":"line.qty*cost(line.item_id,header.from_wh)"}}
+        ],
+        "ledger_moves": []
+      },
+      "print_templates": ["transfer_note.docx"]
+    },
+    {
+      "name": "InventoryAdjustment",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"warehouse_id","type":"ref:Warehouses","required":true}
+      ],
+      "lines": [
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"bin_id","type":"ref:Bins"},
+        {"name":"qty_delta","type":"number","required":true}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"StockBalances","expr":{"item_id":"line.item_id","warehouse_id":"header.warehouse_id","bin_id":"line.bin_id","company_id":"header.company_id","qty":"line.qty_delta","amount":"line.qty_delta*cost(line.item_id,header.warehouse_id)"}}
+        ],
+        "ledger_moves": []
+      },
+      "print_templates": ["inventory_adjustment.docx"]
+    },
+    {
+      "name": "BankStatement",
+      "header": [
+        {"name":"date","type":"date","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"bank_account_id","type":"ref:BankAccounts","required":true}
+      ],
+      "lines": [
+        {"name":"amount","type":"number","required":true},
+        {"name":"counterparty_name","type":"string"},
+        {"name":"purpose","type":"string"}
+      ],
+      "posting": {
+        "register_moves": [],
+        "ledger_moves": []
+      },
+      "ingest": {"csv_import": true}
+    },
+    {
+      "name": "PaymentIn",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"counterparty_id","type":"ref:Counterparties"},
+        {"name":"bank_account_id","type":"ref:BankAccounts"},
+        {"name":"amount","type":"number","required":true}
+      ],
+      "lines": [],
+      "posting": {
+        "register_moves": [
+          {"register":"ARAP","expr":{"counterparty_id":"header.counterparty_id","currency":"companyDefaultCurrency(header.company_id)","company_id":"header.company_id","amount":"-header.amount"}}
+        ],
+        "ledger_moves": [
+          {"debit":"1030","credit":"1210","amount":"header.amount"}
+        ]
+      },
+      "print_templates": ["payment_in.docx"]
+    },
+    {
+      "name": "PaymentOut",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"counterparty_id","type":"ref:Counterparties"},
+        {"name":"bank_account_id","type":"ref:BankAccounts"},
+        {"name":"amount","type":"number","required":true}
+      ],
+      "lines": [],
+      "posting": {
+        "register_moves": [
+          {"register":"ARAP","expr":{"counterparty_id":"header.counterparty_id","currency":"companyDefaultCurrency(header.company_id)","company_id":"header.company_id","amount":"header.amount"}}
+        ],
+        "ledger_moves": [
+          {"debit":"3310","credit":"1030","amount":"header.amount"}
+        ]
+      },
+      "print_templates": ["payment_out.docx"]
+    },
+    {
+      "name": "BankReconciliation",
+      "header": [
+        {"name":"period","type":"month","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"bank_account_id","type":"ref:BankAccounts","required":true}
+      ],
+      "lines": [
+        {"name":"statement_line_id","type":"string"},
+        {"name":"matched_doc_ref","type":"string"}
+      ],
+      "posting": {"register_moves": [], "ledger_moves": []}
+    },
+    {
+      "name": "ProductionOrder",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true},
+        {"name":"warehouse_id","type":"ref:Warehouses","required":true},
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"qty","type":"number","required":true},
+        {"name":"workcenter_id","type":"ref:WorkCenters"}
+      ],
+      "lines": [
+        {"name":"bom_component_id","type":"ref:Items","required":true},
+        {"name":"qty","type":"number","required":true}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"StockBalances","expr":{"item_id":"line.bom_component_id","warehouse_id":"header.warehouse_id","company_id":"header.company_id","qty":"-line.qty","amount":"-line.qty*cost(line.bom_component_id,header.warehouse_id)"}},
+          {"register":"StockBalances","expr":{"item_id":"header.item_id","warehouse_id":"header.warehouse_id","company_id":"header.company_id","qty":"header.qty","amount":"std_or_avg_cost(header.item_id, header.warehouse_id, header.qty)"}}
+        ],
+        "ledger_moves": [
+          {"debit":"1010","credit":"7010","amount":"sum(material_cost(lines))+labor_overhead(header)"}
+        ]
+      },
+      "print_templates": ["production_order.docx"]
+    },
+    {
+      "name": "Payroll",
+      "header": [
+        {"name":"period","type":"month","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true}
+      ],
+      "lines": [
+        {"name":"employee_id","type":"ref:Employees","required":true},
+        {"name":"accrual","type":"number","required":true},
+        {"name":"taxes","type":"number"}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"PayrollAccruals","expr":{"employee_id":"line.employee_id","period":"header.period","amount":"line.accrual","taxes":"line.taxes"}}
+        ],
+        "ledger_moves": [
+          {"debit":"8010","credit":"3110","amount":"sum(lines.taxes)"},
+          {"debit":"8010","credit":"1011","amount":"sum(lines.accrual)-sum(lines.taxes)"}
+        ]
+      },
+      "print_templates": ["payroll_statement.docx"]
+    },
+    {
+      "name": "FA_DepreciationDoc",
+      "header": [
+        {"name":"period","type":"month","required":true},
+        {"name":"company_id","type":"ref:Companies","system":true}
+      ],
+      "lines": [
+        {"name":"asset_id","type":"ref:Assets","required":true},
+        {"name":"depr_amount","type":"number","required":true}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"FA_Depreciation","expr":{"asset_id":"line.asset_id","period":"header.period","depr_amount":"line.depr_amount","method":"straight_line"}}
+        ],
+        "ledger_moves": [
+          {"debit":"8010","credit":"2420","amount":"sum(lines.depr_amount)"}
+        ]
+      },
+      "print_templates": ["depr_report.docx"]
+    },
+    {
+      "name": "POS_Sale",
+      "header": [
+        {"name":"date","type":"datetime","required":true},
+        {"name":"pos_id","type":"string"},
+        {"name":"cashier_id","type":"ref:Employees"},
+        {"name":"warehouse_id","type":"ref:Warehouses"},
+        {"name":"company_id","type":"ref:Companies","system":true}
+      ],
+      "lines": [
+        {"name":"item_id","type":"ref:Items","required":true},
+        {"name":"qty","type":"number","required":true},
+        {"name":"price","type":"number","required":true},
+        {"name":"vat","type":"enum:TaxTypeKZ"}
+      ],
+      "posting": {
+        "register_moves": [
+          {"register":"StockBalances","expr":{"item_id":"line.item_id","warehouse_id":"header.warehouse_id","company_id":"header.company_id","qty":"-line.qty","amount":"-line.qty*cost(line.item_id,header.warehouse_id)"}}
+        ],
+        "ledger_moves": [
+          {"debit":"1011","credit":"6010","amount":"sum(lines.qty*line.price)"}
+        ]
+      },
+      "print_templates": ["pos_receipt_80mm.docx"],
+      "pos": {"offline_allowed": true, "sync_after": "online"}
+    }
+  ],
+  "business_processes": [
+    {"name":"OrderToCash","stages":["Quote","Invoice","Delivery","Payment","Reconciliation"],"automation":["auto-reserve stock on Draft","auto-create AR on Posted","overdue reminders 7/14 days"]},
+    {"name":"ProcureToPay","stages":["Request","PO","Receipt","Invoice","Payment"],"automation":["3-way match","min/max reorder suggestions","supplier scorecards"]},
+    {"name":"MakeToDeliver","stages":["Plan","Issue","Produce","QC","Putaway"],"automation":["MRP run weekly","capacity checks","quality holds"]},
+    {"name":"RecordToReport","stages":["GL close","VAT","Statements"],"automation":["period locks","trial balance checks","auto-ESF export"]}
+  ],
+  "exchange_plans": [
+    {"name":"ERP_External","channels":["REST","CSV","XLSX","S3"],"mappings":[
+      {"source":"CSV:items.csv","target":"Catalog:Items","map":{"sku":"SKU","name":"Name","uom":"UOM","vat":"VAT"}},
+      {"source":"CSV:counterparties.csv","target":"Catalog:Counterparties","map":{"name":"Name","inn":"TIN","type":"Type"}}
+    ],"schedules":[{"cron":"0 2 * * *","action":"import"}]},
+    {"name":"ClientBank_KZ","channels":["S3","CSV"],"mappings":[{"source":"CSV:bank_stmt.csv","target":"Document:BankStatement","map":{"date":"Date","amount":"Amount","counterparty":"Name"}}]},
+    {"name":"1C_Unload_CSV","channels":["S3","CSV"],"mappings":[
+      {"source":"CSV:1c_goods.csv","target":"Catalog:Items"},
+      {"source":"CSV:1c_counterparties.csv","target":"Catalog:Counterparties"},
+      {"source":"CSV:1c_balances.csv","target":"Register:StockBalances"}
+    ]}
+  ],
+  "reports": [
+    {"name":"SalesTurnover","type":"pivot","dimensions":["date","item","counterparty"],"measures":["amount"],"source":"SalesInvoice"},
+    {"name":"StockBalances","type":"balances","source":"StockBalances","options":{"as_of_date":"today"}},
+    {"name":"TrialBalance","type":"ledger","source":"Ledger","measures":["debit","credit","balance"]},
+    {"name":"PAndL","type":"ledger","source":"Ledger","layout":"pnl_standard"},
+    {"name":"CashFlow","type":"custom","source":"Ledger","layout":"direct_method"},
+    {"name":"VATReport","type":"custom","source":"VATBook","filters":["period","company"]},
+    {"name":"MRP_Suggestions","type":"grid","source":"ProductionOrder","computed":true},
+    {"name":"Aging_AR_AP","type":"grid","source":"ARAP","buckets":["0-30","31-60","61-90","90+"]},
+    {"name":"FA_Register","type":"grid","source":"Assets","computed":true}
+  ],
+  "kz_localization": {
+    "vat_rates": {"vat_12": 0.12, "vat_8": 0.08, "vat_0": 0.0},
+    "payroll": {"ipn": true, "opv": true, "so": true, "osms": true},
+    "esf": {"enabled": true, "endpoints": ["stub:ESF_API"], "queue": "BullMQ", "retry": 3},
+    "kkm_ofd": {"enabled": true, "devices": ["stub:kkm"], "ofd_upload_stub": true}
+  },
+  "wms": {
+    "putaway_rules": ["nearest_empty_bin", "zone_based"],
+    "picking": ["wave", "by_order", "by_zone"],
+    "cycle_counting": true,
+    "replenishment_minmax": true
+  },
+  "pos": {
+    "devices": ["barcode_scanner", "fiscal_printer", "customer_display"],
+    "payments": ["cash", "card", "qr"],
+    "loyalty": {"points": true, "promo_codes": true},
+    "discounts": {"rules": ["percent", "fixed", "bogo"]}
+  },
+  "crm_projects": {
+    "crm": {"leads_deals_pipeline": true, "activities": ["call", "meeting", "email"], "quotes_from_cart": true},
+    "projects": {"tasks": true, "time_tracking": true, "cost_codes": true, "project_pnl": true}
+  },
+  "budgeting": {
+    "models": ["revenue", "expenses", "capex", "cashflow"],
+    "versions": ["base", "optimistic", "pessimistic"],
+    "workflow": ["draft", "review", "approved"]
+  },
+  "scripting_and_extensions": {
+    "dsl": "TypeScript-safe sandbox (ctx, doc, line, regs, ledger, fetch, sql, s3, ml)",
+    "events": [
+      "Catalog.BeforeWrite",
+      "Catalog.AfterWrite",
+      "Document.BeforePost",
+      "Document.AfterPost",
+      "Document.BeforeUnpost",
+      "Document.AfterUnpost",
+      "Register.OnRecalc",
+      "Report.BeforeRender",
+      "POS.OnSync"
+    ],
+    "validators": [
+      {"target":"SalesInvoice","when":"BeforePost","code":"assert(!ctx.getConstant('AllowNegativeStock') ? checkStock(doc) : true, 'Недостаточно остатков')"},
+      {"target":"PurchaseInvoice","when":"BeforePost","code":"assert(pricePositive(doc.lines), 'Цена должна быть > 0')"}
+    ],
+    "print_engine": {"formats":["docx","pdf"],"placeholders":"{{header.field}} {{line.field}} {{company.name}}"}
+  },
+  "ingestion": {
+    "ocr": {"enable": true, "providers": ["stub:ocr"], "mappings": ["Invoice", "Waybill", "Receipt"]},
+    "email": {"enable": true, "imap_stub": true, "rules": [{"if":"from contains 'invoice'","then":"create PurchaseInvoice draft"}]},
+    "messengers": {"enable": true, "channels": ["telegram", "whatsapp"], "rules": [{"if":"attachment pdf","then":"run ocr->draft doc"}]}
+  },
+  "devops": {
+    "compose": true,
+    "k8s_optional": true,
+    "seed": {
+      "admin_user": {"email": "admin@local", "password": "admin123"},
+      "warehouses": ["Основной склад", "Магазин"],
+      "companies": ["ООО Демокомпания"]
+    },
+    "ci_cd": {"lint_test_build": true, "docker_build_push": true},
+    "env_samples": ["API_URL", "DB_URL", "JWT_SECRET", "S3_ENDPOINT", "S3_BUCKET", "SMTP_HOST", "SMTP_USER", "SMTP_PASS"]
+  },
+  "tests": {
+    "posting_rules": [
+      "sales_debit1210_credit6010_equals_sum",
+      "stock_not_negative_when_constant_false",
+      "ledger_balanced_every_post",
+      "production_cost_rollup",
+      "vat_calculation_kz"
+    ],
+    "e2e_flows": [
+      "p2p:purchase->receipt->invoice->payment",
+      "o2c:quote->invoice->delivery->payment->reconcile",
+      "mrp:plan->produce->putaway",
+      "hr:payroll_period_close",
+      "fa:depr_month_close"
+    ]
+  },
+  "migration_from_1c": {
+    "templates": [
+      {"name": "items.csv", "columns": ["SKU", "Name", "UOM", "VAT"]},
+      {"name": "counterparties.csv", "columns": ["Name", "TIN", "Type", "Email", "Phone"]},
+      {"name": "stock_balances.csv", "columns": ["SKU", "WarehouseCode", "Qty", "Amount"]}
+    ],
+    "maps": [
+      {"source": "items.csv", "target": "Catalog:Items"},
+      {"source": "counterparties.csv", "target": "Catalog:Counterparties"},
+      {"source": "stock_balances.csv", "target": "Register:StockBalances"}
+    ],
+    "validation_rules": ["not_empty", "enum_match", "ref_integrity"]
+  },
+  "ui_menu": [
+    {"group":"Dashboard","items":[{"path":"/dashboard","widgets":["kpi:sales_today","kpi:stock_value","chart:sales_by_day","chart:top_items"]}]},
+    {"group":"Catalogs","items":[
+      {"path":"/catalog/companies","grid":true,"form":true},
+      {"path":"/catalog/items","grid":true,"form":true,"import_export":true,"bulk_edit":true},
+      {"path":"/catalog/counterparties","grid":true,"form":true},
+      {"path":"/catalog/warehouses","grid":true,"form":true},
+      {"path":"/catalog/bins","grid":true,"form":true}
+    ]},
+    {"group":"Documents","items":[
+      {"path":"/docs/sales-orders","doc":"SalesOrder","list":true,"editor":true,"print":true},
+      {"path":"/docs/sales","doc":"SalesInvoice","list":true,"editor":true,"print":true,"post_unpost":true},
+      {"path":"/docs/delivery","doc":"DeliveryNote","list":true,"editor":true,"print":true},
+      {"path":"/docs/purchase-orders","doc":"PurchaseOrder","list":true,"editor":true,"print":true},
+      {"path":"/docs/goods-receipt","doc":"GoodsReceipt","list":true,"editor":true,"print":true},
+      {"path":"/docs/purchase","doc":"PurchaseInvoice","list":true,"editor":true,"print":true,"post_unpost":true},
+      {"path":"/docs/purchase-return","doc":"PurchaseReturn","list":true,"editor":true,"print":true},
+      {"path":"/docs/transfer","doc":"StockTransfer","list":true,"editor":true,"print":true,"post_unpost":true},
+      {"path":"/docs/inventory-adjust","doc":"InventoryAdjustment","list":true,"editor":true,"print":true},
+      {"path":"/docs/payments-in","doc":"PaymentIn","list":true,"editor":true,"print":true,"post_unpost":true},
+      {"path":"/docs/payments-out","doc":"PaymentOut","list":true,"editor":true,"print":true,"post_unpost":true},
+      {"path":"/docs/bank-recon","doc":"BankReconciliation","list":true,"editor":true},
+      {"path":"/docs/production","doc":"ProductionOrder","list":true,"editor":true,"print":true,"post_unpost":true},
+      {"path":"/docs/payroll","doc":"Payroll","list":true,"editor":true,"print":true,"post_unpost":true},
+      {"path":"/docs/fa-depr","doc":"FA_DepreciationDoc","list":true,"editor":true,"print":true,"post_unpost":true},
+      {"path":"/docs/pos-sale","doc":"POS_Sale","list":true,"editor":true,"print":true,"post_unpost":true}
+    ]},
+    {"group":"Reports","items":[
+      {"path":"/reports/sales","report":"SalesTurnover"},
+      {"path":"/reports/stock","report":"StockBalances"},
+      {"path":"/reports/trial-balance","report":"TrialBalance"},
+      {"path":"/reports/pnl","report":"PAndL"},
+      {"path":"/reports/cashflow","report":"CashFlow"},
+      {"path":"/reports/vat","report":"VATReport"},
+      {"path":"/reports/aging","report":"Aging_AR_AP"},
+      {"path":"/reports/fa-register","report":"FA_Register"}
+    ]},
+    {"group":"Admin","items":[
+      {"path":"/admin/users","grid":true,"form":true,"roles":true,"permissions":true},
+      {"path":"/admin/companies","grid":true,"form":true},
+      {"path":"/admin/settings","constants":true,"print_templates":true,"sequences":true}
+    ]}
+  ],
+  "instructions_for_agent": [
+    "1) Сгенерируй схему БД и миграции Prisma по всем метаданным, выполни сиды.",
+    "2) Реализуй REST + OpenAPI для Catalog/Document/Register/Report/ExchangePlan/Plugin.",
+    "3) Реализуй движок проведения: регистры, двойная запись, калькуляция себестоимости (FIFO/AVERAGE/STANDARD), блокировки периодов.",
+    "4) Реализуй UX: таблицы (фильтры/сохранённые представления), формы (подсказки, AI), массовые операции, предпросмотр печати.",
+    "5) Подними Docker Compose и сгенерируй README с командами запуска и переменными окружения.",
+    "6) Включи RBAC, RLS, аудит, i18n, offline PWA для POS.",
+    "7) Сгенерируй отчёты (P&L, ДДС, ОСВ, остатки, возрастной анализ, МРП) и 5 печатных форм.",
+    "8) Добавь ingestion конвейеры (OCR/почта/мессенджеры) в очередь BullMQ (stub провайдеры).",
+    "9) Добавь плагины-интерфейсы для ClientBank, ESF/ЭДО, OFD (заглушки).",
+    "10) Прогони автотесты и e2e-флоу, выведи сводку." ]
+}
