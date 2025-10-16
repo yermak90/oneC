@@ -15,6 +15,7 @@
     "test": "npm run -w apps/api test",
     "docker:compose": "docker compose up --build",
     "prisma:generate": "npm run -w apps/api prisma:generate",
-    "prisma:migrate": "npm run -w apps/api prisma:migrate"
+    "prisma:migrate": "npm run -w apps/api prisma:migrate",
+    "spec:check": "node scripts/spec-validator.mjs"
   }
 }

@@ -1,0 +1,99 @@
+{
+  "project": "OneC_Ultimate_Next",
+  "version": "1.0.0",
+  "description": "Единая мастер-спецификация для TypeScript монорепо ERP системы",
+  "global_context": {
+    "project": "OneC_Ultimate_Next",
+    "scope_rule": "Не добавляй новые фичи/объекты. Реализуй только то, что описано в SCOPED_PAYLOAD. Соблюдай совместимость с предыдущими шагами.",
+    "architecture": {
+      "backend": "TypeScript + NestJS + Prisma + PostgreSQL 16",
+      "frontend": "React + Vite + shadcn/ui + TanStack Table/Form + React Hook Form + i18next",
+      "infra": "Docker Compose (api, web, postgres, redis, minio) + GitHub Actions CI/CD",
+      "runtime": { 
+        "queue": "BullMQ", 
+        "cache": "Redis", 
+        "files": "MinIO" 
+      },
+      "security": ["JWT", "RBAC", "RLS per tenant/company", "Audit before/after"],
+      "non_functional": { 
+        "p95_ms": 200, 
+        "concurrency": 300, 
+        "locales": ["ru","kk","en"], 
+        "offline_pos": true 
+      }
+    },
+    "contracts": {
+      "module_semver": "major.minor.patch",
+      "namespaces": ["core/*", "domain/*", "ui/*", "integrations/*", "reports/*", "plugins/*"],
+      "ext_points": ["events", "validators", "webhooks", "plugins"],
+      "id_rules": {"snake": false, "camel": true, "kebab": false},
+      "db": {"schema": "public", "tenant_key": "tenant_id", "company_key": "company_id"}
+    },
+    "output_requirements": [
+      "Всегда генерируй миграции Prisma и сиды, не затирая предыдущие.",
+      "Обновляй OpenAPI/REST в соответствии с объектами шага.",
+      "Соблюдай i18n и RBAC-заглушки на уровне эндпоинтов.",
+      "README: что добавлено, как запускать, переменные окружения, команды.",
+      "Тесты: unit/e2e для критичных сценариев шага."
+    ]
+  },
+  "build_steps": {
+    "01_bootstrap": {
+      "name": "BOOTSTRAP & INFRA",
+      "description": "репозиторий, монорепо, Docker, CI",
+      "payload": {
+        "stack": ["NestJS", "React", "Prisma", "PostgreSQL", "Redis", "MinIO"],
+        "repo": {"layout": "apps/api, apps/web, packages/domain, packages/ui, packages/shared"},
+        "docker_compose": true,
+        "env_samples": ["API_URL","DB_URL","JWT_SECRET","S3_ENDPOINT","S3_BUCKET","SMTP_HOST","SMTP_USER","SMTP_PASS"],
+        "ci_cd": {"lint_test_build": true, "docker_build_push": true},
+        "seed_min": {"admin_user": {"email": "admin@local", "password": "admin123"}}
+      },
+      "acceptance": ["Успешный docker compose up", "Доступен /health API", "Web билдается"]
+    },
+    "02_enums": {
+      "name": "ENUMS & CONSTANTS",
+      "payload": {
+        "enums": [
+          {"name": "CounterpartyType", "values": ["customer","supplier","both"]},
+          {"name": "Currency", "values": ["KZT","USD","EUR","RUB","CNY"]},
+          {"name": "TaxTypeKZ", "values": ["no_vat","vat_12","vat_8","vat_0"]},
+          {"name": "UOM", "values": ["pc","kg","m","l","box","pack"]},
+          {"name": "AssetType", "values": ["building","transport","equipment","intangible"]},
+          {"name": "PayrollScheme", "values": ["fixed","hourly","mixed","kpi_bonus"]},
+          {"name": "ProjectType", "values": ["internal","customer","capex","maintenance"]}
+        ],
+        "constants": [
+          {"name": "DefaultCurrency", "type": "enum:Currency", "value": "KZT"},
+          {"name": "AllowNegativeStock", "type": "boolean", "value": false},
+          {"name": "CostCalculationMethod", "type": "enum", "enum": ["fifo","average","standard"], "value": "average"},
+          {"name": "VATEnabled", "type": "boolean", "value": true},
+          {"name": "POS_OfflineMode", "type": "boolean", "value": true},
+          {"name": "Inventory_BinManaged", "type": "boolean", "value": true}
+        ]
+      },
+      "acceptance": ["Prisma enum/constant таблицы созданы", "Сиды загружены", "OpenAPI справочники для чтения"]
+    },
+    "03_catalogs": {
+      "name": "CATALOGS",
+      "description": "Companies, Items, Counterparties, Warehouses, Bins, Employees, BOM, WorkCenters, Assets, Projects, Banks, BankAccounts",
+      "payload": {
+        "catalogs": [
+          {"name":"Companies","fields":[{"name":"name","type":"string","required":true},{"name":"bin","type":"string"},{"name":"address","type":"string"},{"name":"default_currency","type":"enum:Currency","default":"KZT"},{"name":"vat_payer","type":"boolean","default":true},{"name":"kkm_required","type":"boolean","default":false}],"indexes":["bin","name"]},
+          {"name":"Items","fields":[{"name":"sku","type":"string","unique":true},{"name":"name","type":"string","required":true},{"name":"uom","type":"enum:UOM","required":true},{"name":"vat","type":"enum:TaxTypeKZ","required":true},{"name":"barcode","type":"string"},{"name":"is_service","type":"boolean","default":false},{"name":"min_stock","type":"number","default":0},{"name":"is_active","type":"boolean","default":true}],"indexes":["name","barcode"]},
+          {"name":"Counterparties","fields":[{"name":"name","type":"string","required":true},{"name":"inn","type":"string"},{"name":"kpp","type":"string"},{"name":"type","type":"enum:CounterpartyType","required":true},{"name":"email","type":"string"},{"name":"phone","type":"string"},{"name":"default_currency","type":"enum:Currency","default":"KZT"}],"indexes":["inn","name"]},
+          {"name":"Warehouses","fields":[{"name":"name","type":"string","required":true},{"name":"code","type":"string","unique":true},{"name":"address","type":"string"},{"name":"bin_managed","type":"boolean","default":true}]},
+          {"name":"Bins","fields":[{"name":"warehouse_id","type":"ref:Warehouses","required":true},{"name":"code","type":"string","required":true},{"name":"zone","type":"string"}],"indexes":["warehouse_id","code"]},
+          {"name":"Employees","fields":[{"name":"full_name","type":"string","required":true},{"name":"email","type":"string"},{"name":"position","type":"string"},{"name":"salary_scheme","type":"enum:PayrollScheme","default":"fixed"}]},
+          {"name":"BOM","fields":[{"name":"item_id","type":"ref:Items","required":true},{"name":"revision","type":"string"},{"name":"is_active","type":"boolean","default":true}]},
+          {"name":"WorkCenters","fields":[{"name":"name","type":"string","required":true},{"name":"capacity_per_hour","type":"number"}]},
+          {"name":"Assets","fields":[{"name":"name","type":"string","required":true},{"name":"type","type":"enum:AssetType","required":true},{"name":"acq_date","type":"date"},{"name":"acq_cost","type":"number"},{"name":"life_months","type":"number"}]},
+          {"name":"Projects","fields":[{"name":"name","type":"string","required":true},{"name":"type","type":"enum:ProjectType","required":true},{"name":"manager_id","type":"ref:Employees"}]},
+          {"name":"Banks","fields":[{"name":"name","type":"string","required":true},{"name":"bic","type":"string"},{"name":"corr_account","type":"string"}]},
+          {"name":"BankAccounts","fields":[{"name":"bank_id","type":"ref:Banks","required":true},{"name":"account_no","type":"string","required":true},{"name":"currency","type":"enum:Currency","required":true}]}
+        ]
+      },
+      "acceptance": ["CRUD + фильтры/пагинация + импорт/экспорт CSV/XLSX", "RBAC: только админы создают Companies"]
+    }
+  }
+}
